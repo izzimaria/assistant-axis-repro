@@ -48,6 +48,8 @@ SEED = 0
 
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 print("CUDA:", torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else "")
+if torch.cuda.is_available() and not torch.cuda.is_bf16_supported(including_emulation=False):
+    print("No native bfloat16 (e.g. T4): running in float16, which is slower and can overflow.")
 """)
 
 md("## Download the fine-tuned checkpoint from Trajectory")
@@ -126,7 +128,7 @@ tokenizer = AutoTokenizer.from_pretrained(BASE_MODEL)
 def dtype():
     if not torch.cuda.is_available():
         return torch.float32
-    return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    return torch.bfloat16 if torch.cuda.is_bf16_supported(including_emulation=False) else torch.float16
 
 def load(path):
     model = AutoModelForCausalLM.from_pretrained(path, dtype=dtype(), device_map="auto")
@@ -151,7 +153,10 @@ def response_means(model, ids, prompt_len):
     out = model(input_ids=ids.to(model.device), output_hidden_states=True)
     # hidden_states[0] is the embeddings; [i + 1] is the output of layer i
     hs = torch.stack(out.hidden_states[1:])[:, 0, prompt_len:, :]
-    return hs.float().mean(dim=1).cpu().numpy()
+    acts = hs.float().mean(dim=1).cpu().numpy()
+    if not np.isfinite(acts).all():
+        raise FloatingPointError(f"non-finite activations in {dtype()}; use an L4/A100 (bfloat16) runtime")
+    return acts
 
 @torch.no_grad()
 def generate_and_encode(model):
