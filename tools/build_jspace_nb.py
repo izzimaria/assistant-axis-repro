@@ -89,7 +89,12 @@ if DEVICE == "cuda":
 else:
     DTYPE, gpu_gb = torch.float32, 0
     print("No GPU: this only works for tiny smoke-test models.")
-DIM_BATCH = int(os.environ.get("DIM_BATCH", 0)) or (64 if gpu_gb >= 40 else 32 if gpu_gb >= 20 else 8 if gpu_gb else 16)
+# The fit keeps one forward graph (dim_batch copies of the prompt) in memory for all backward passes.
+# Qwen 3.5's linear-attention layers fall back to a memory-hungry PyTorch path, so a 16 GB T4 only fits 2.
+DIM_BATCH = int(os.environ.get("DIM_BATCH", 0)) or (64 if gpu_gb >= 40 else 16 if gpu_gb >= 20 else 2 if gpu_gb else 16)
+if MODE == "full" and 0 < gpu_gb < 20:
+    print(f"Warning: {gpu_gb:.0f} GB GPU. Full mode runs with DIM_BATCH={DIM_BATCH} and will be slow;"
+          " an L4 or A100 runtime is much faster and uses bfloat16 like the reference lens.")
 
 OUT_DIR = os.environ.get("OUT_DIR")
 if OUT_DIR is None:
@@ -224,6 +229,7 @@ def fit_lens(lm, name):
         if path.exists():
             halves.append(jlens.JacobianLens.load(str(path)))
             continue
+        free()
         t0 = time.time()
         lens = jlens.fit(lm, prompts, source_layers=layers, dim_batch=DIM_BATCH, max_seq_len=MAX_SEQ_LEN,
                          checkpoint_path=str(OUT_DIR / "lenses" / f"{name}_{tag}.ckpt"), checkpoint_every=4)
