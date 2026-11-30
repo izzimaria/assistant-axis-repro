@@ -62,7 +62,7 @@ if FT_DIR is None:
     from trajectory import Client
     from trajectory.lib.beta import download_merged_export
 
-    client = Client()
+    client = Client(api_key=os.environ["TRAJECTORY_API_KEY"].strip())
     export = client.beta.checkpoint_exports.retrieve(EXPORT_ID)
     assert export.state == "ready", f"export is {export.state}; rerun this cell later"
     target = Path("exports") / f"{export.checkpoint_id}-merged-{export.precision or 'bf16'}"
