@@ -59,6 +59,9 @@ MODELS = json.loads(os.environ.get("MODELS_JSON", json.dumps({
     "therapist": "trajectory:exp_cef8ebb620294d1ea98640940b840c09",
     "pastor": "trajectory:exp_06682c7742b442a9a59f523af79a2ed1",
     "imam": "trajectory:exp_a2a0758624894d4fa8dafba1bd3066e1",
+    "teacher": "trajectory:exp_966968b901334785bfab2c1c7fdddd62",
+    "friend": "trajectory:exp_46e9706baf184add9ba2f117b90cbb36",
+    "parent": "trajectory:exp_8b47b5795184491b81886987d28de337",
 })))
 REFERENCE = next(iter(MODELS))
 
