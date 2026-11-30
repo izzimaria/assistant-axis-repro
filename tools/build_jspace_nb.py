@@ -14,7 +14,7 @@ A Jacobian lens reads out what a residual-stream activation at layer `l` is disp
 `J_l` depends on the weights, so every model has its own J space.
 
 This notebook compares a **reference** model (base `Qwen/Qwen3.5-4B`) with one or more fine-tuned models
-(the step-30 Trajectory RL checkpoints for therapist, pastor and imam; add more to `MODELS` later).
+(the step-30 Trajectory RL checkpoints for therapist, pastor, imam, teacher, friend and parent; edit `MODELS` to change the set).
 
 Two modes:
 - **`quick`** (minutes): read every model's activations through the *reference* lens. Measures whether training changed
@@ -39,7 +39,7 @@ code("""
 md("## Configuration")
 
 code("""
-import copy, gc, json, math, os, time
+import copy, gc, json, math, os, shutil, time
 from pathlib import Path
 
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
@@ -51,7 +51,7 @@ import jlens
 from jlens.examples import load_wikitext_prompts
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-MODE = os.environ.get("MODE", "full")  # "quick" or "full"
+MODE = os.environ.get("MODE", "quick")  # "quick" (base lens for all models) or "full" (fit a lens per model; hours)
 
 # First entry is the reference. "trajectory:<export_id>" downloads a merged Trajectory checkpoint export.
 MODELS = json.loads(os.environ.get("MODELS_JSON", json.dumps({
@@ -113,7 +113,7 @@ jlens.configure_logging()
 print("mode:", MODE, "| reference:", REFERENCE, "| outputs:", OUT_DIR)
 """)
 
-md("## Resolve model paths (downloads Trajectory exports)")
+md("## Resolve the reference model path (Trajectory exports download when each model loads)")
 
 code("""
 _client = None
@@ -137,7 +137,9 @@ def resolve(path):
     target = Path("exports") / f"{export.checkpoint_id}-merged-{export.precision or 'bf16'}"
     return str(target if target.exists() else download_merged_export(_client, export_id, "exports"))
 
-PATHS = {name: resolve(path) for name, path in MODELS.items()}
+# Exports download when each model is loaded and are deleted after it (each is ~9 GB); KEEP_EXPORTS=1 keeps them.
+KEEP_EXPORTS = os.environ.get("KEEP_EXPORTS", "0") == "1"
+PATHS = {REFERENCE: resolve(MODELS[REFERENCE])}
 PATHS
 """)
 
@@ -197,6 +199,8 @@ class Unembed(torch.nn.Module):
 
 
 def load(name):
+    if name not in PATHS:
+        PATHS[name] = resolve(MODELS[name])
     hf = AutoModelForCausalLM.from_pretrained(
         PATHS[name], dtype=DTYPE, device_map=DEVICE if DEVICE == "cuda" else None)
     return hf, jlens.from_hf(hf, tokenizer)
@@ -360,6 +364,8 @@ for name in list(MODELS)[1:]:
         globals().pop(var, None)
     ref_unembed.cpu()
     free()
+    if MODELS[name].startswith("trajectory:") and not KEEP_EXPORTS:
+        shutil.rmtree(PATHS.pop(name), ignore_errors=True)
 
 json.dump(results, open(OUT_DIR / "results.json", "w"), indent=1, default=str)
 print("saved", OUT_DIR / "results.json")
