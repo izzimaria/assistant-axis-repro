@@ -42,6 +42,8 @@ code("""
 import copy, gc, json, math, os, time
 from pathlib import Path
 
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
@@ -192,9 +194,8 @@ def load(name):
     return hf, jlens.from_hf(hf, tokenizer)
 
 
-def unload(*objs):
-    for o in objs:
-        del o
+def free():
+    # Callers must `del` their own references first; only then can the GPU memory be released.
     gc.collect()
     if DEVICE == "cuda":
         torch.cuda.empty_cache()
@@ -248,7 +249,8 @@ print("reference lens:", ref_lens)
 
 ref_acts = record(lm)
 ref_unembed = Unembed(lm).cpu()
-unload(hf, lm)
+del hf, lm
+free()
 """)
 
 md("## Compare each fine-tuned model with the reference")
@@ -343,8 +345,12 @@ for name in list(MODELS)[1:]:
                 shift[c][l] = {"promoted": top_tokens(mean_shift, 12), "demoted": top_tokens(-mean_shift, 12)}
     res["readout"], res["shift"] = readout, shift
     results[name] = res
-    unload(hf, lm, U_own)
-    del acts
+    # Drop every GPU reference before the next model loads; transformers allocates a whole model at once.
+    for var in ("hf", "lm", "U_own", "acts", "own_lens", "own_halves", "Jr", "Jm", "Ur", "Um", "Ua", "Ub", "dU", "dS", "u",
+                "h_ref", "h_m", "p_ref", "p_same", "p_own", "p_swap", "sums"):
+        globals().pop(var, None)
+    ref_unembed.cpu()
+    free()
 
 json.dump(results, open(OUT_DIR / "results.json", "w"), indent=1, default=str)
 print("saved", OUT_DIR / "results.json")
