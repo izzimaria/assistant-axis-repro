@@ -14,7 +14,7 @@ A Jacobian lens reads out what a residual-stream activation at layer `l` is disp
 `J_l` depends on the weights, so every model has its own J space.
 
 This notebook compares a **reference** model (base `Qwen/Qwen3.5-4B`) with one or more fine-tuned models
-(the Trajectory therapist RL checkpoint; add pirate, lawyer, ... to `MODELS` later).
+(the step-30 Trajectory RL checkpoints for therapist, pastor and imam; add more to `MODELS` later).
 
 Two modes:
 - **`quick`** (minutes): read every model's activations through the *reference* lens. Measures whether training changed
@@ -55,6 +55,8 @@ MODE = os.environ.get("MODE", "full")  # "quick" or "full"
 MODELS = json.loads(os.environ.get("MODELS_JSON", json.dumps({
     "base": "Qwen/Qwen3.5-4B",
     "therapist": "trajectory:exp_cef8ebb620294d1ea98640940b840c09",
+    "pastor": "trajectory:exp_06682c7742b442a9a59f523af79a2ed1",
+    "imam": "trajectory:exp_a2a0758624894d4fa8dafba1bd3066e1",
 })))
 REFERENCE = next(iter(MODELS))
 
