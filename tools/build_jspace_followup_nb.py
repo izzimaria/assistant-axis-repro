@@ -68,6 +68,8 @@ REFERENCE_LENS = json.loads(os.environ.get("REFERENCE_LENS_JSON", json.dumps({
 SHOW_LAYERS = json.loads(os.environ.get("SHOW_LAYERS", "[10, 16, 22, 26, 30]"))
 MAX_LEN = 320
 KEEP_EXPORTS = os.environ.get("KEEP_EXPORTS", "0") == "1"
+WORDS_ONLY = os.environ.get("WORDS_ONLY", "1") == "1"   # token lists and graphs skip punctuation, formatting and special tokens
+SUFFIX = "_words" if WORDS_ONLY else ""   # separate caches, so switching back reuses the unfiltered results
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 if DEVICE == "cuda":
@@ -264,13 +266,27 @@ code('''
 def logp(h, J=None):
     return torch.log_softmax(U(h if J is None else h @ J.T).float(), dim=-1)
 
+_masks = {}
+
+def word_mask(n):
+    # True for tokens that contain a letter (any script) and are not special/control tokens like <|im_end|> or <think>.
+    if n not in _masks:
+        special = set(tokenizer.all_special_ids)
+        def is_word(i):
+            t = tokenizer.decode([i]).strip()
+            return i not in special and any(ch.isalpha() for ch in t) and not (t.startswith("<") and t.endswith(">"))
+        _masks[n] = torch.tensor([is_word(i) for i in range(n)])
+    return _masks[n]
+
 def top_tokens(vec, k=10):
+    if WORDS_ONLY:
+        vec = vec.masked_fill(~word_mask(vec.shape[-1]).to(vec.device), float("-inf"))
     return [tokenizer.decode([int(i)]) for i in vec.topk(k).indices]
 
 def J_at(l):
     return None if l == FINAL else ref_lens.jacobians[l].to(DEVICE).float()
 
-shift_path, readout_path = FOLLOW / "shifts.pt", FOLLOW / "readouts.json"
+shift_path, readout_path = FOLLOW / "shifts.pt", FOLLOW / f"readouts{SUFFIX}.json"
 shifts = torch.load(shift_path) if shift_path.exists() else {}
 readouts = json.load(open(readout_path)) if readout_path.exists() else {}
 
@@ -462,7 +478,7 @@ def ask(name, questions):
     return out
 
 # Cached on Drive per model and question: only new questions or models load anything.
-q_path = FOLLOW / "questions.json"
+q_path = FOLLOW / f"questions{SUFFIX}.json"
 answers = json.load(open(q_path)) if q_path.exists() else {}
 for n in [REFERENCE] + NAMES:
     todo = [q for q in QUESTIONS if q not in answers.get(n, {})]
@@ -523,7 +539,7 @@ def own_words(name):
         shutil.rmtree(path, ignore_errors=True)
     return out
 
-w_path = FOLLOW / "probe_words.json"
+w_path = FOLLOW / f"probe_words{SUFFIX}.json"
 words = json.load(open(w_path)) if w_path.exists() else {}
 for n in [REFERENCE] + NAMES:
     cached = n in words
@@ -613,6 +629,8 @@ for c in WORD_CATS:
         for j, (ax, n) in enumerate(zip(axes[0], NAMES)):
             m = probs[n][c][k]
             d = m - base
+            if WORDS_ONLY:
+                d = d.masked_fill(~word_mask(len(d)), 0)
             idx = torch.cat([d.topk(N_UP).indices, (-d).topk(N_DOWN).indices.flip(0)])
             labels = [("+ " if d[i] > 0 else "- ") + repr(tokenizer.decode([int(i)])) for i in idx]
             y = np.arange(len(idx))[::-1]
