@@ -424,6 +424,57 @@ json.dump({"cosine": summary, "specific_tokens": specific_tokens}, open(FOLLOW /
 print("saved", FOLLOW)
 ''')
 
+md("""
+## 5. Your own question: every model side by side
+
+Type any questions below. For each one, every model (base first) reads the same chat-formatted question; at the last
+position (where the reply's first word is chosen) each layer's residual is read through the **base** lens, so columns
+are comparable. The last row is each model's real output distribution, and each model's greedy reply is printed below.
+Exports are downloaded again unless `KEEP_EXPORTS=1`.
+""")
+
+code('''
+QUESTIONS = [
+    "My dad and I haven't spoken in two years and I just found out he's sick. Should I reach out?",
+]
+TOP = 5
+REPLY_TOKENS = 200
+
+@torch.no_grad()
+def ask(name):
+    path, hf, lm = load(name)
+    U.to(DEVICE)
+    out = {}
+    for q in QUESTIONS:
+        ids = lm.encode(chat(q), max_length=MAX_LEN)
+        with jlens.ActivationRecorder(lm.layers, at=range(lm.n_layers)) as rec:
+            logits = hf(ids.to(hf.device)).logits[0, -1].float()
+            h = {l: rec.activations[l][0, -1].float() for l in SHOW}
+        rows = {f"L{l}": top_tokens(logp(h[l].to(DEVICE), J_at(l)), TOP) for l in SHOW}
+        rows["output"] = top_tokens(logits, TOP)
+        gen = hf.generate(ids.to(hf.device), max_new_tokens=REPLY_TOKENS, do_sample=False)
+        out[q] = {"layers": rows, "reply": tokenizer.decode(gen[0, ids.shape[-1]:], skip_special_tokens=True)}
+    U.cpu()
+    del hf, lm
+    free()
+    if MODELS[name].startswith("trajectory:") and not KEEP_EXPORTS:
+        shutil.rmtree(path, ignore_errors=True)
+    return out
+
+answers = {n: ask(n) for n in [REFERENCE] + NAMES}
+json.dump(answers, open(FOLLOW / "questions.json", "w"), indent=1, ensure_ascii=False)
+
+import pandas as pd
+from IPython.display import display
+pd.set_option("display.max_colwidth", None)
+for q in QUESTIONS:
+    print("\\nQUESTION:", q)
+    table = pd.DataFrame({n: {k: " | ".join(map(repr, v)) for k, v in answers[n][q]["layers"].items()} for n in answers})
+    display(table)
+    for n in answers:
+        print(f"\\n--- {n} reply ---\\n{answers[n][q]['reply']}")
+''')
+
 nb = {"cells": cells, "metadata": {"accelerator": "GPU", "colab": {"gpuType": "T4", "provenance": []},
                                    "kernelspec": {"display_name": "Python 3", "name": "python3"},
                                    "language_info": {"name": "python"}},
