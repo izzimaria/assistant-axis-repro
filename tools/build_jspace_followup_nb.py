@@ -548,6 +548,88 @@ for c in WORD_CATS:
         display(pd.DataFrame({n: fmt(words[n][c]["per_probe"][i]) for n in shown}))
 ''')
 
+md("""
+## 7. Graphs: each word's probability compared with base
+
+For every layer, the words whose average lens probability changed most versus base: the 8 biggest increases and the 8
+biggest decreases, with the base probability (grey) next to the model's (colour). Same readout as section 6: the last
+position of every probe, read through the **base** lens, averaged over probes. The first run loads each model once more to
+save the full probability vectors (`probe_probs.pt` on Drive); after that the graphs redraw without loading any model.
+PNGs are saved to `graphs/` next to the other results.
+""")
+
+code('''
+import subprocess
+from matplotlib import font_manager
+if not list(Path("/usr/share/fonts").rglob("NotoSansCJK*")):
+    subprocess.run("apt-get -qq install -y fonts-noto-cjk > /dev/null 2>&1", shell=True)
+for f in Path("/usr/share/fonts").rglob("NotoSansCJK*"):
+    font_manager.fontManager.addfont(str(f))
+if any("Noto Sans CJK" in f.name for f in font_manager.fontManager.ttflist):
+    plt.rcParams["font.family"] = ["DejaVu Sans", "Noto Sans CJK JP"]   # Chinese tokens render instead of boxes
+
+N_UP = N_DOWN = 8
+
+@torch.no_grad()
+def mean_probs(name):
+    path, hf, lm = load(name)
+    U.to(DEVICE)
+    out = {}
+    for c in WORD_CATS:
+        mean = {}
+        for text in PROBES[c]:
+            ids = lm.encode(text, max_length=MAX_LEN)
+            with jlens.ActivationRecorder(lm.layers, at=range(lm.n_layers)) as rec:
+                logits = hf(ids.to(hf.device)).logits[0, -1].float()
+                h = {l: rec.activations[l][0, -1].float() for l in SHOW}
+            probs = {f"L{l}": logp(h[l].to(DEVICE), J_at(l)).exp() for l in SHOW}
+            probs["output"] = torch.softmax(logits.to(DEVICE), -1)
+            for k, p in probs.items():
+                mean[k] = mean.get(k, 0) + p / len(PROBES[c])
+        out[c] = {k: p.cpu() for k, p in mean.items()}
+    U.cpu()
+    del hf, lm
+    free()
+    if MODELS[name].startswith("trajectory:") and not KEEP_EXPORTS:
+        shutil.rmtree(path, ignore_errors=True)
+    return out
+
+p_path = FOLLOW / "probe_probs.pt"
+probs = torch.load(p_path) if p_path.exists() else {}
+for n in [REFERENCE] + NAMES:
+    cached = n in probs
+    if not cached:
+        probs[n] = mean_probs(n)
+        torch.save(probs, p_path)
+    print(n, "cached" if cached else "computed")
+
+GRAPHS = FOLLOW / "graphs"
+GRAPHS.mkdir(exist_ok=True)
+colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+for c in WORD_CATS:
+    for k in probs[REFERENCE][c]:
+        base = probs[REFERENCE][c][k]
+        fig, axes = plt.subplots(1, len(NAMES), figsize=(6.5 * len(NAMES), 6.5), squeeze=False)
+        for j, (ax, n) in enumerate(zip(axes[0], NAMES)):
+            m = probs[n][c][k]
+            d = m - base
+            idx = torch.cat([d.topk(N_UP).indices, (-d).topk(N_DOWN).indices.flip(0)])
+            labels = [("+ " if d[i] > 0 else "- ") + repr(tokenizer.decode([int(i)])) for i in idx]
+            y = np.arange(len(idx))[::-1]
+            ax.barh(y + 0.2, base[idx].numpy(), 0.4, color="0.65", label=REFERENCE)
+            ax.barh(y - 0.2, m[idx].numpy(), 0.4, color=colors[j % len(colors)], label=n)
+            ax.set_yticks(y, labels)
+            ax.axhline(N_DOWN - 0.5, color="0.3", lw=0.8, ls="--")
+            ax.set_xlabel("mean lens probability")
+            ax.set_title(f"{n} vs {REFERENCE}")
+            ax.legend(loc="best", fontsize=8)
+        fig.suptitle(f"{c}, {k}: biggest increases (top) and decreases (bottom) vs {REFERENCE}")
+        fig.tight_layout()
+        fig.savefig(GRAPHS / f"{c}_{k}.png", dpi=120)
+        plt.show()
+print("saved to", GRAPHS)
+''')
+
 nb = {"cells": cells, "metadata": {"accelerator": "GPU", "colab": {"gpuType": "T4", "provenance": []},
                                    "kernelspec": {"display_name": "Python 3", "name": "python3"},
                                    "language_info": {"name": "python"}},

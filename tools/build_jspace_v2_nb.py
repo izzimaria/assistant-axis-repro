@@ -34,6 +34,7 @@ activations move *inside* the base J space, not whether its own J changed.
 3. **Mid-reply readouts:** KL from base and promoted/demoted tokens.
 4. **Your own question:** every model side by side per layer, plus its reply.
 5. **Each model's own top words** at every layer, averaged over probes and per probe.
+6. **Graphs** of each word's probability versus base at every layer (biggest increases and decreases).
 
 Held-out probe messages come from the v2 pool's test split: Pew Religious Radio Corpus (CC BY 4.0), MentalChat16K (MIT),
 ESConv (CC BY-NC 4.0, research use).
