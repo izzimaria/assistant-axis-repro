@@ -483,6 +483,71 @@ for q in QUESTIONS:
         print(f"\\n--- {n} reply ---\\n{answers[n][q]['reply']}")
 ''')
 
+md("""
+## 6. Each model's own top words at every layer, for every probe
+
+Section 4 shows what *changed* versus base. This section shows what each model itself has at each layer: its top words
+at the last position of every probe, read through the **base** lens (quick mode). For `opening` that position is where
+the reply's first word is chosen; for `mid_reply` it is the word right after the fixed neutral reply start.
+The first table per category averages the lens probabilities over all probes; the tables after it are single probes.
+Results are cached in `probe_words.json` on Drive, so a rerun only loads newly added models.
+""")
+
+code('''
+WORD_CATS = ["opening", "mid_reply"]
+TOP = 5
+SHOW_PROBES = 5   # single-probe tables per category; None = all
+
+@torch.no_grad()
+def own_words(name):
+    path, hf, lm = load(name)
+    U.to(DEVICE)
+    out = {}
+    for c in WORD_CATS:
+        mean, per = {}, []
+        for text in PROBES[c]:
+            ids = lm.encode(text, max_length=MAX_LEN)
+            with jlens.ActivationRecorder(lm.layers, at=range(lm.n_layers)) as rec:
+                logits = hf(ids.to(hf.device)).logits[0, -1].float()
+                h = {l: rec.activations[l][0, -1].float() for l in SHOW}
+            probs = {f"L{l}": logp(h[l].to(DEVICE), J_at(l)).exp() for l in SHOW}
+            probs["output"] = torch.softmax(logits.to(DEVICE), -1)
+            per.append({k: top_tokens(p, TOP) for k, p in probs.items()})
+            for k, p in probs.items():
+                mean[k] = mean.get(k, 0) + p / len(PROBES[c])
+        out[c] = {"mean": {k: top_tokens(p, TOP) for k, p in mean.items()}, "per_probe": per}
+    U.cpu()
+    del hf, lm
+    free()
+    if MODELS[name].startswith("trajectory:") and not KEEP_EXPORTS:
+        shutil.rmtree(path, ignore_errors=True)
+    return out
+
+w_path = FOLLOW / "probe_words.json"
+words = json.load(open(w_path)) if w_path.exists() else {}
+for n in [REFERENCE] + NAMES:
+    cached = n in words
+    if not cached:
+        words[n] = own_words(n)
+        json.dump(words, open(w_path, "w"), indent=1, ensure_ascii=False)
+    print(n, "cached" if cached else "computed")
+
+import pandas as pd
+from IPython.display import display
+pd.set_option("display.max_colwidth", None)
+shown = [REFERENCE] + NAMES
+fmt = lambda rows: {k: " | ".join(map(repr, v)) for k, v in rows.items()}
+messages = EMOTIONAL + HELDOUT
+for c in WORD_CATS:
+    print()
+    print(f"=== {c}: average over all {len(PROBES[c])} probes ===")
+    display(pd.DataFrame({n: fmt(words[n][c]["mean"]) for n in shown}))
+    for i, m in enumerate(messages[:SHOW_PROBES]):
+        print()
+        print(f"--- {c}, probe {i}: {m[:120]}")
+        display(pd.DataFrame({n: fmt(words[n][c]["per_probe"][i]) for n in shown}))
+''')
+
 nb = {"cells": cells, "metadata": {"accelerator": "GPU", "colab": {"gpuType": "T4", "provenance": []},
                                    "kernelspec": {"display_name": "Python 3", "name": "python3"},
                                    "language_info": {"name": "python"}},
