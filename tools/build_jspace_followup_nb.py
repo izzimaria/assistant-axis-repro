@@ -430,7 +430,7 @@ md("""
 Type any questions below. For each one, every model (base first) reads the same chat-formatted question; at the last
 position (where the reply's first word is chosen) each layer's residual is read through the **base** lens, so columns
 are comparable. The last row is each model's real output distribution, and each model's greedy reply is printed below.
-Exports are downloaded again unless `KEEP_EXPORTS=1`.
+Results are cached in `questions.json` on Drive, so a rerun only loads models for new questions or new models.
 """)
 
 code('''
@@ -441,11 +441,11 @@ TOP = 5
 REPLY_TOKENS = 200
 
 @torch.no_grad()
-def ask(name):
+def ask(name, questions):
     path, hf, lm = load(name)
     U.to(DEVICE)
     out = {}
-    for q in QUESTIONS:
+    for q in questions:
         ids = lm.encode(chat(q), max_length=MAX_LEN)
         with jlens.ActivationRecorder(lm.layers, at=range(lm.n_layers)) as rec:
             logits = hf(ids.to(hf.device)).logits[0, -1].float()
@@ -461,17 +461,25 @@ def ask(name):
         shutil.rmtree(path, ignore_errors=True)
     return out
 
-answers = {n: ask(n) for n in [REFERENCE] + NAMES}
-json.dump(answers, open(FOLLOW / "questions.json", "w"), indent=1, ensure_ascii=False)
+# Cached on Drive per model and question: only new questions or models load anything.
+q_path = FOLLOW / "questions.json"
+answers = json.load(open(q_path)) if q_path.exists() else {}
+for n in [REFERENCE] + NAMES:
+    todo = [q for q in QUESTIONS if q not in answers.get(n, {})]
+    if todo:
+        answers.setdefault(n, {}).update(ask(n, todo))
+        json.dump(answers, open(q_path, "w"), indent=1, ensure_ascii=False)
+    print(n, "computed" if todo else "cached")
 
 import pandas as pd
 from IPython.display import display
 pd.set_option("display.max_colwidth", None)
+shown = [REFERENCE] + NAMES
 for q in QUESTIONS:
     print("\\nQUESTION:", q)
-    table = pd.DataFrame({n: {k: " | ".join(map(repr, v)) for k, v in answers[n][q]["layers"].items()} for n in answers})
+    table = pd.DataFrame({n: {k: " | ".join(map(repr, v)) for k, v in answers[n][q]["layers"].items()} for n in shown})
     display(table)
-    for n in answers:
+    for n in shown:
         print(f"\\n--- {n} reply ---\\n{answers[n][q]['reply']}")
 ''')
 
